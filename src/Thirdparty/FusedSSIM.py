@@ -12,6 +12,6 @@ __install_command__ = [
 ]
 
 try:
-    from fused_ssim import fused_ssim
+    from fused_ssim import fused_ssim, FusedSSIMMap
 except ImportError:
     raise Framework.ExtensionError(name=__extension_name__, install_command=__install_command__)
