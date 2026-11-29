@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAGuard.h>
 
 /*
 Implementation based on
@@ -47,6 +48,7 @@ __global__ void morton_encode_cu(
 
 torch::Tensor morton_encode(const torch::Tensor& positions) {
     TORCH_CHECK(positions.is_cuda(), "positions must be a CUDA tensor");
+    const at::cuda::CUDAGuard device_guard(positions.device());
     TORCH_CHECK(positions.dtype() == torch::kFloat32, "positions must be float32");
     TORCH_CHECK(positions.is_contiguous(), "positions must be contiguous");
     TORCH_CHECK(positions.dim() == 2 && positions.size(1) == 3, "positions must have shape (N, 3)");
