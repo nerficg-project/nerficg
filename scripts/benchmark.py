@@ -41,7 +41,10 @@ custom_configurations = {
         },
         'OmniBlender': {
             'NEAR_PLANE': lambda scene: 0.05 if scene in ['fisher-hut'] else (0.01 if scene in ['archiviz-flat', 'barbershop', 'classroom', 'restroom', 'LOU'] else 0.1),
-        }
+        },
+        'n3dv': {
+            'FAR_PLANE': lambda scene: 500.0 if scene in ['coffee_martini', 'flame_salmon_1'] else 20.0,
+        },
     },
     'global': {},
     'training': {},
