@@ -199,6 +199,10 @@ class BaseTrainer(Framework.Configurable, torch.nn.Module):
                 training_time += dataloading_time
             for callback in self._list_callbacks():
                 callback_time = add_item(timings_file, callback.__name__, callback.timer.get_values())
+                if callback.__name__ == '_prepare_dataset':
+                    if self.TIMING.INCLUDE_DATALOADING_IN_TOTAL:
+                        training_time += callback_time
+                    continue
                 if not self.TIMING.INCLUDE_PRETRAINING_IN_TOTAL and callback.callback_type == -1:
                     continue
                 if not self.TIMING.INCLUDE_POSTTRAINING_IN_TOTAL and callback.callback_type == 1:
