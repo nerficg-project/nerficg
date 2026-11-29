@@ -4,12 +4,11 @@ Data available at https://huggingface.co/datasets/TontonTremblay/RTMV (last acce
 """
 
 import json
-import os
 from pathlib import Path
 
 import numpy as np
 import torch
-import cv2
+import OpenEXR
 
 import Framework
 from Cameras.Perspective import PerspectiveCamera
@@ -19,14 +18,12 @@ from Logging import Logger
 
 
 def load_rtmv_rgba_exr(path: Path) -> torch.Tensor:
-    """Loads an RTMV .exr image using OpenCV."""
-    # TODO: is there a better way for loading or at least setting the environment variable?
-    os.environ['OPENCV_IO_ENABLE_OPENEXR'] = '1'  # enable OpenEXR support in OpenCV
+    """Loads an RTMV .exr image."""
     try:
-        bgra_linear = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        with OpenEXR.File(str(path)) as exr_file:
+            rgba = exr_file.parts[0].channels['RGBA'].pixels.astype(np.float32)
     except Exception:
         raise Framework.DatasetError(f'Failed to load image file: "{path}"')
-    rgba = cv2.cvtColor(bgra_linear, cv2.COLOR_BGRA2RGBA)
     # FIXME: the .exr file contains linear rgb that can have values > 1.0, which should be handled properly
     rgba[..., :3] = linear_to_srgb(rgba[..., :3])
     rgba = rgba.clip(0.0, 1.0)

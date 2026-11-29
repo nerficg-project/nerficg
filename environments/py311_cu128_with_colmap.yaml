@@ -19,6 +19,7 @@ dependencies:
     - tabulate
     - wandb
     - opencv-python
+    - OpenEXR
     - kornia
     - torchmetrics
     - lpips
