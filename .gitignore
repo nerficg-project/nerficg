@@ -17,7 +17,13 @@
 build/
 dist/
 backup/
+scripts/custom/
+papers/
+.worktrees/
 .cache/
+.scratch/
 .pytest_cache/
 imgui.ini
 __pycache__/
+AGENTS.local.md
+CLAUDE.local.md
