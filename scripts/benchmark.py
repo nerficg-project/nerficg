@@ -50,19 +50,62 @@ custom_configurations = {
     'method': {},
 }
 
-# if enabled and config has TRAINING.USE_MCMC=True, TRAINING.MAX_PRIMITIVES will be updated based on scene name
+# if enabled and the config uses a capped densification (TRAINING.USE_MCMC=True or a TRAINING.DENSIFICATION_MODE other than adc),
+# TRAINING.MAX_PRIMITIVES will be updated based on scene name
 ENABLE_CUSTOM_MCMC_COUNTS = True
+# from NASGabor (https://github.com/ewaMiazga/NASGabor/blob/30447bb019eb5f397eaf1eac887a9f8a9c73ecc4/benchmark_single_scene.py#L21-L43)
 mcmc_counts = {
-    'bicycle': 6_131_954,
-    'bonsai': 1_244_819,
-    'counter': 1_222_956,
-    'flowers': 3_636_448,
-    'garden': 5_834_784,
-    'kitchen': 1_852_335,
-    'room': 1_593_376,
-    'stump': 4_961_797,
-    'treehill': 3_783_761,
+    # Mip-NeRF 360 outdoor
+    'bicycle': 6_000_000,
+    'flowers': 3_000_000,
+    'garden': 5_000_000,
+    'stump': 4_500_000,
+    'treehill': 3_500_000,
+    # Mip-NeRF 360 indoor
+    'bonsai': 1_500_000,
+    'counter': 1_500_000,
+    'kitchen': 1_500_000,
+    'room': 1_500_000,
+    # Tanks and Temples
+    'train': 1_000_000,
+    'truck': 2_500_000,
+    # Deep Blending
+    'drjohnson': 3_500_000,
+    'playroom': 2_500_000,
+    # NeRF Synthetic
+    'chair': 300_000,
+    'drums': 300_000,
+    'ficus': 300_000,
+    'hotdog': 300_000,
+    'lego': 300_000,
+    'materials': 300_000,
+    'mic': 300_000,
+    'ship': 300_000,
 }
+# from AAA-Gaussians (https://github.com/DerThomy/AAA-Gaussians/blob/dc5b3f2a42047b4f42e64059e6c1289f34a3af61/full_eval.py#L17-L25)
+# mcmc_counts = {
+#     # Mip-NeRF 360 outdoor
+#     'bicycle': 6_131_954,
+#     'flowers': 3_636_448,
+#     'garden': 5_834_784,
+#     'stump': 4_961_797,
+#     'treehill': 3_783_761,
+#     # Mip-NeRF 360 indoor
+#     'bonsai': 1_244_819,
+#     'counter': 1_222_956,
+#     'kitchen': 1_852_335,
+#     'room': 1_593_376,
+#     # Tanks and Temples
+#     'train': 1_026_508,
+#     'truck': 2_541_226,
+#     # Deep Blending
+#     'drjohnson': 3_405_153,
+#     'playroom': 2_546_116,
+# }
+
+
+def uses_primitive_cap(training_config) -> bool:
+    return training_config.get('USE_MCMC', False) or training_config.get('DENSIFICATION_MODE', 'adc') != 'adc'
 
 
 def main():
@@ -93,7 +136,7 @@ def main():
             print(f'overriding DATASET.{key} = {Framework.config.DATASET[key]}')
         Framework.config.TRAINING.MODEL_NAME = f'{scene_name}_{original_config_name}'
         Framework.config.DATASET.PATH = str(dataset_root_path / scene_name)
-        if ENABLE_CUSTOM_MCMC_COUNTS and Framework.config.TRAINING.get('USE_MCMC', False):
+        if ENABLE_CUSTOM_MCMC_COUNTS and uses_primitive_cap(Framework.config.TRAINING):
             if scene_name in mcmc_counts:
                 Framework.config.TRAINING.MAX_PRIMITIVES = mcmc_counts[scene_name]
                 print(f'overriding TRAINING.MAX_PRIMITIVES = {Framework.config.TRAINING.MAX_PRIMITIVES:,}')
@@ -120,7 +163,7 @@ def main():
             scene_config['DATASET'][key] = Framework.config.DATASET[key]
         scene_config['TRAINING']['MODEL_NAME'] = Framework.config.TRAINING.MODEL_NAME
         scene_config['DATASET']['PATH'] = Framework.config.DATASET.PATH
-        if ENABLE_CUSTOM_MCMC_COUNTS and Framework.config.TRAINING.get('USE_MCMC', False):
+        if ENABLE_CUSTOM_MCMC_COUNTS and uses_primitive_cap(Framework.config.TRAINING):
             scene_config['TRAINING']['MAX_PRIMITIVES'] = Framework.config.TRAINING.MAX_PRIMITIVES
         with open(scene_config_path, 'w') as f:
             yaml.safe_dump(scene_config, f, sort_keys=False)
