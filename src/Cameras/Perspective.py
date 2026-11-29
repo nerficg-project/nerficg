@@ -36,6 +36,14 @@ class PerspectiveCamera(BaseCamera):
         if self.center_y is None:
             self.center_y = self.height / 2
 
+    def set_resolution(self, width: int, height: int) -> None:
+        """Changes the image resolution while preserving the field of view."""
+        if self.width != width or self.height != height:
+            scale_x, scale_y = width / self.width, height / self.height
+            self.focal_x, self.center_x = self.focal_x * scale_x, self.center_x * scale_x
+            self.focal_y, self.center_y = self.focal_y * scale_y, self.center_y * scale_y
+            self.width, self.height = width, height
+
     def cam_to_screen(self, xyz_cam: torch.Tensor, z_culling: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Projects points (Nx3) onto image plane. Returns pixel coordinates, depth values, and mask of points in view."""
         focals = torch.tensor((self.focal_x, self.focal_y), device=xyz_cam.device, dtype=xyz_cam.dtype)

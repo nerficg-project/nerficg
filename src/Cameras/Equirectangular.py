@@ -13,6 +13,10 @@ from Cameras.utils import directions_to_equirectangular_grid_coords, equirectang
 class EquirectangularCamera(BaseCamera):
     """Defines a 360-degree panorama camera model."""
 
+    def set_resolution(self, width: int, height: int) -> None:
+        """Changes the image resolution while preserving the field of view."""
+        self.width, self.height = width, height
+
     def cam_to_screen(self, xyz_cam: torch.Tensor, z_culling: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Projects points (Nx3) onto image plane. Returns pixel coordinates, depth values, and mask of points in view."""
         half_screen_size = torch.tensor((self.width / 2, self.height / 2), device=xyz_cam.device, dtype=xyz_cam.dtype)

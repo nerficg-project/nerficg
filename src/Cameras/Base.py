@@ -66,6 +66,11 @@ class BaseCamera(ABC):
         self.shared_settings.gaze_position = position
 
     @abstractmethod
+    def set_resolution(self, width: int, height: int) -> None:
+        """Changes the image resolution while preserving the field of view."""
+        pass
+
+    @abstractmethod
     def cam_to_screen(self, xyz_cam: torch.Tensor, z_culling: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Projects points (Nx3) onto image plane. Returns pixel coordinates, depth values, and mask of points in view."""
         pass
