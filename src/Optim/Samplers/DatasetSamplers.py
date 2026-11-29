@@ -4,7 +4,7 @@ import Framework
 from Datasets.Base import BaseDataset
 from Datasets.utils import View, RayBatch
 from Optim.Samplers.ImageSamplers import ImageSampler
-from Optim.Samplers.utils import IncrementalSequentialSampler, RandomSequentialSampler, SequentialSampler
+from Optim.Samplers.utils import DistinctTimestampSampler, IncrementalSequentialSampler, RandomSequentialSampler, SequentialSampler, TemporallyStratifiedSampler
 
 
 class DatasetSampler:
@@ -76,3 +76,18 @@ class IncrementalDatasetSampler(DatasetSampler):
     ) -> None:
         super().__init__(dataset, False, img_sampler_cls)
         self.id_sampler = IncrementalSequentialSampler(num_elements=len(dataset), device='cpu')
+
+
+class TemporalDatasetSampler(DatasetSampler):
+    """Draws batches with unique timestamps ('distinct') or one timestamp per contiguous time range ('stratified')."""
+
+    def __init__(
+        self,
+        dataset: BaseDataset,
+        batch_size: int,
+        mode: str,
+        img_sampler_cls: type[ImageSampler] | None = None
+    ) -> None:
+        super().__init__(dataset, False, img_sampler_cls)
+        sampler_cls = {'distinct': DistinctTimestampSampler, 'stratified': TemporallyStratifiedSampler}[mode]
+        self.id_sampler = sampler_cls([view.timestamp for view in dataset], batch_size)
