@@ -18,7 +18,7 @@ with utils.DiscoverSourcePath():
 
 
 def main(*, base_dir: Path, checkpoint_name: str, subsets: list[str] | None, calculate_metrics: bool,
-         closest_train: bool, visualize_errors: bool, benchmark: bool) -> None:
+         closest_train: bool, visualize_errors: bool, benchmark: bool, benchmark_resolution: tuple[int, int] | None) -> None:
     # setup framework
     Framework.setup(config_path=str(base_dir / 'training_config.yaml'), require_custom_config=True)
     # load dataset, model, and renderer
@@ -61,13 +61,16 @@ def main(*, base_dir: Path, checkpoint_name: str, subsets: list[str] | None, cal
     # performance benchmark
     if benchmark:
         NUM_ITERATIONS = 100  # number of times the test set is rendered to calculate the online FPS
-        Logger.log_info('Benchmarking online FPS (this might take a while)...')
+        resolution_info = f'at {benchmark_resolution[0]}x{benchmark_resolution[1]} ' if benchmark_resolution is not None else ''
+        Logger.log_info(f'Benchmarking online FPS {resolution_info}(this might take a while)...')
         # if no test images are available, use the training set
         if len(dataset.test()) == 0:
             if len(dataset.train()) == 0:
                 raise Framework.InferenceError('No images found for benchmarking.')
         # warmup
         for view in Logger.log_progress(dataset, leave=False, desc='Warming Up'):
+            if benchmark_resolution is not None:
+                view.camera.set_resolution(*benchmark_resolution)  # WARNING: changes used dataset subset in place
             renderer.render_image(view, benchmark=True)
         # render
         num_test_images = len(dataset)
@@ -79,7 +82,8 @@ def main(*, base_dir: Path, checkpoint_name: str, subsets: list[str] | None, cal
         torch.cuda.synchronize()
         end_time = perf_counter()
         # write output
-        benchmark_output_path = base_dir / f'performance_{model.num_iterations_trained}.txt'
+        resolution_suffix = f'_{benchmark_resolution[0]}x{benchmark_resolution[1]}' if benchmark_resolution is not None else ''
+        benchmark_output_path = base_dir / f'performance_{model.num_iterations_trained}{resolution_suffix}.txt'
         total_time = end_time - start_time
         total_time_ms = total_time * 1000
         total_num_images = NUM_ITERATIONS * num_test_images
@@ -121,6 +125,11 @@ if __name__ == '__main__':
         help='Calculates the online FPS by repeatedly rendering the test set without output visualization/saving.'
     )
     parser.add_argument(
+        '--benchmark_resolution', action='store', dest='benchmark_resolution', default=None,
+        metavar=('width', 'height'), required=False, nargs=2, type=int,
+        help='Image resolution used for FPS benchmarking. If not given, the dataset resolution is used.'
+    )
+    parser.add_argument(
         '--closest_train', action='store_true', dest='closest_train',
         help='Renders the closest ground truth training image to the requested camera pose.'
     )
@@ -143,4 +152,5 @@ if __name__ == '__main__':
         closest_train=args.closest_train,
         visualize_errors=args.visualize_errors,
         benchmark=args.benchmark,
+        benchmark_resolution=tuple(args.benchmark_resolution) if args.benchmark_resolution is not None else None,
     )
