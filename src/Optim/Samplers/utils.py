@@ -6,9 +6,9 @@ import Framework
 
 
 class SequentialSampler:
-    def __init__(self, num_elements: int) -> None:
+    def __init__(self, num_elements: int, device: torch.device | str | None = None) -> None:
         self.num_elements = num_elements
-        self.indices = torch.arange(self.num_elements)
+        self.indices = torch.arange(self.num_elements, device=device)
         self.reset()
 
     def shuffle(self) -> None:
@@ -31,15 +31,15 @@ class SequentialSampler:
 class RandomSequentialSampler(SequentialSampler):
 
     def shuffle(self) -> None:
-        self.indices = self.indices[torch.randperm(self.num_elements)]
+        self.indices = self.indices[torch.randperm(self.num_elements, device=self.indices.device)]
 
 
 class IncrementalSequentialSampler:
 
-    def __init__(self, num_elements: int) -> None:
+    def __init__(self, num_elements: int, device: torch.device | str | None = None) -> None:
         self.num_elements = num_elements
         self.current_size = 0
-        self.indices = torch.arange(self.num_elements)
+        self.indices = torch.arange(self.num_elements, device=device)
         self.reset()
 
     def reset(self) -> None:

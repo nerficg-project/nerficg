@@ -16,7 +16,8 @@ class DatasetSampler:
         img_sampler_cls: type[ImageSampler] | None = None
     ) -> None:
         self.mode = dataset.mode
-        self.id_sampler = RandomSequentialSampler(num_elements=len(dataset)) if random else SequentialSampler(num_elements=len(dataset))
+        sampler_cls = RandomSequentialSampler if random else SequentialSampler
+        self.id_sampler = sampler_cls(num_elements=len(dataset), device='cpu')
         self.img_samplers = [img_sampler_cls(num_elements=(view.camera.width * view.camera.height)) for view in dataset] if img_sampler_cls else None
 
     def get(self, dataset: BaseDataset, ray_batch_size: int | None = None) -> dict[str, int | View | RayBatch | None]:
@@ -74,4 +75,4 @@ class IncrementalDatasetSampler(DatasetSampler):
         img_sampler_cls: type[ImageSampler] | None = None
     ) -> None:
         super().__init__(dataset, False, img_sampler_cls)
-        self.id_sampler = IncrementalSequentialSampler(num_elements=len(dataset))
+        self.id_sampler = IncrementalSequentialSampler(num_elements=len(dataset), device='cpu')
