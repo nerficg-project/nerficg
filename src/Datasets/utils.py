@@ -12,7 +12,6 @@ import numpy as np
 import torch
 from torch.multiprocessing import Pool
 from torchvision import io
-from torchvision.utils import _normalized_flow_to_image
 from PIL import Image
 from plyfile import PlyData
 
@@ -276,25 +275,6 @@ def save_optical_flow(filename: Path, optical_flow: torch.Tensor) -> None:
         np.array([202021.25], dtype=np.float32).tofile(f)
         np.array([optical_flow.shape[1], optical_flow.shape[0]], dtype=np.int32).tofile(f)
         optical_flow.astype(np.float32).tofile(f)
-
-
-@torch.no_grad()
-def flow_to_image(optical_flow: torch.Tensor, max_norm: float = None) -> torch.Tensor:
-    # adapted from https://pytorch.org/vision/stable/_modules/torchvision/utils.html#flow_to_image
-    orig_shape = optical_flow.shape
-    if optical_flow.ndim == 3:
-        optical_flow = optical_flow[None]  # Add batch dim
-    if optical_flow.ndim != 4 or optical_flow.shape[1] != 2:
-        raise Framework.DatasetError(f"Input flow should have shape (2, H, W) or (N, 2, H, W), got {orig_shape}.")
-    norms = torch.linalg.norm(optical_flow, ord=None, dim=1, keepdim=True)
-    if max_norm is None or max_norm <= 0:
-        max_norm = norms.max().item()
-    norms = norms.clamp_min_(min=max_norm + torch.finfo(optical_flow.dtype).eps)
-    normalized_flow = optical_flow / norms
-    img = _normalized_flow_to_image(normalized_flow)
-    if len(orig_shape) == 3:
-        img = img[0]  # Remove batch dim
-    return img.float() / 255.0
 
 
 @dataclass

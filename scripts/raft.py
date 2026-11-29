@@ -13,8 +13,9 @@ import utils
 with utils.DiscoverSourcePath():
     import Framework
     from Logging import Logger
+    from CudaUtils.OpticalFlowColorization import colorize_optical_flow
     from Datasets.utils import list_sorted_files, list_sorted_directories, \
-        load_images, save_optical_flow, flow_to_image, save_image
+        load_images, save_optical_flow, save_image
 
 
 def predict_and_save(*, filename: str, output_dir: Path, model: torch.nn.Module, color: bool,
@@ -22,7 +23,7 @@ def predict_and_save(*, filename: str, output_dir: Path, model: torch.nn.Module,
     flows = model(inputs1, inputs2)[-1][:, :, :height, :width]
     save_optical_flow(output_dir / f'{filename}.flo', flows[0])
     if color:
-        save_image(output_dir / f'{filename}.png', flow_to_image(flows[0]))
+        save_image(output_dir / f'{filename}.png', colorize_optical_flow(flows[0]))
 
 
 @torch.no_grad()
