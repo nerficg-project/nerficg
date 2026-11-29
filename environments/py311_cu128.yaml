@@ -27,7 +27,6 @@ dependencies:
     - pillow
     - jax
     - pyproj
-    - scikit-learn
     - pycolmap
     # gui
     - cuda-python==12.8.*

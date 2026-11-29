@@ -27,5 +27,4 @@ dependencies:
     - pillow
     - jax
     - pyproj
-    - scikit-learn
     - pycolmap
