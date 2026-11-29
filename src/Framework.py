@@ -419,6 +419,10 @@ class LossError(FrameworkError):
     """An error occurring during loss definition or calculation."""
 
 
+class MetricsError(FrameworkError):
+    """An error occurring due to missing / invalid metrics definitions."""
+
+
 class SamplerError(FrameworkError):
     """Sampler failed to sample values."""
 

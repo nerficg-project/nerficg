@@ -1,219 +1,201 @@
 #! /usr/bin/env python3
 
 """
-generate_tables.py: Computes and tabulates image quality metrics for multiple scenes and methods.
-Results are written to text files in the root directory where the root directory must have the format described below.
-Images will be sorted by name and must have the same resolution within each scene.
-Images can be in any format supported by our load_image function (only tested with PNG).
-Metrics and method sorting in the table will be identical to the config file.
-To add new metrics, add a new entry to the 'known_metrics' dict below.
-Masked losses will be calculated if a '_mask' directory is present in the scene directories.
+generate_tables.py: Computes and tabulates image quality metrics for multiple methods on the scenes of a dataset.
+Metrics, scenes, and methods are read from dataset_dir/config.yaml (a default config is written if it does not exist)
+and appear in the tables in that order. Methods listed under UNRANKED (e.g., reference results) are shown above the
+ranked methods and are not colored. Images are matched by sorted file name and need the resolution of the reference
+images. Masked metrics (see known_metrics in Optim/metric_utils.py) require masks in a '_mask' directory. Results are
+written to dataset_dir/metrics.txt and dataset_dir/latex_tables.txt.
+With --multiple_datasets, every subdirectory of root_dir containing scenes is processed as a dataset with its own config,
+and a table with the per-dataset averages of the metrics shared by all configs is written to
+root_dir/latex_tables_aggregated.txt.
 
-root_dir
-├── scene0
-│   ├── gt
-│   │   ├── image0.png
-│   │   └── ...
-│   └── method0
-│   │   ├── image0.png
-│   │   └── ...
-│   └── _mask
-│       ├── image0.png
-│       └── ...
-├── scene1
-│   ├── gt
-│   │   ├── image0.png
-│   │   └── ...
-│   └── method0
-│   │   ├── image0.png
-│   │   └── ...
-│   └── _mask
-│       ├── image0.png
-│       └── ...
-└── ...
+dataset_dir                       root_dir (--multiple_datasets)
+|-- scene0                        |-- dataset0
+|   |-- gt                        |   |-- scene0
+|   |   |-- image0.png            |   |-- ...
+|   |   `-- ...                   |   `-- config.yaml
+|   |-- method0                   |-- dataset1
+|   |   |-- image0.png            |   `-- ...
+|   |   `-- ...                   `-- ...
+|   `-- _mask (optional)
+|       |-- image0.png
+|       `-- ...
+|-- scene1
+|   `-- ...
+`-- config.yaml
 """
 
 import warnings
 from argparse import ArgumentParser
-from typing import Callable
 from pathlib import Path
 from statistics import mean
+from typing import Any
 
 import torch
 from tabulate import tabulate
-import torchmetrics
 import yaml
 
 import utils
 with utils.DiscoverSourcePath():
+    import Framework
     from Logging import Logger
-    from Datasets.utils import load_images, list_sorted_files, list_sorted_directories
-    from Optim.MaskedMetrics import mPSNR, mSSIM, mLPIPS
+    from Datasets.utils import list_sorted_directories
+    from Optim.metric_utils import MetricEvaluator, known_metrics
+    from Optim.latex_eval import build_latex_aggregated_table, build_latex_table, build_latex_tabular, escape_latex, rank_and_color
 
 
-"""
-Dictionary of available metrics, consisting of string identifier, a tuple of callables for
-metric calculation and output formating, as well as a boolean indicator if masks are required.
-Add new metrics here to make them accessible via configuration files.
-"""
-known_metrics: dict[str, tuple[Callable, Callable, bool]] = {
-    'PSNR': (torchmetrics.image.PeakSignalNoiseRatio(data_range=1.0).cuda(), lambda value: f'{value:.2f}', False),
-    'SSIM': (torchmetrics.image.StructuralSimilarityIndexMeasure(data_range=1.0).cuda(), lambda value: f'{value:.3f}', False),
-    'MS-SSIM': (torchmetrics.image.MultiScaleStructuralSimilarityIndexMeasure(data_range=1.0).cuda(), lambda value: f'{value:.3f}', False),
-    'mPSNR': (mPSNR, lambda value: f'{value:.2f}', True),
-    'mSSIM': (mSSIM, lambda value: f'{value:.3f}', True),
-    'mLPIPS': (mLPIPS(), lambda value: f'{value:.3f}', True),
-    'LPIPS_vgg': (torchmetrics.image.lpip.LearnedPerceptualImagePatchSimilarity(net_type='vgg', normalize=True).cuda(), lambda value: f'{value:.3f}', False),
-    'LPIPS_alex': (torchmetrics.image.lpip.LearnedPerceptualImagePatchSimilarity(net_type='alex', normalize=True).cuda(), lambda value: f'{value:.3f}', False),
-    'LPIPS_squeeze': (torchmetrics.image.lpip.LearnedPerceptualImagePatchSimilarity(net_type='squeeze', normalize=True).cuda(), lambda value: f'{value:.3f}', False),
-}
+def list_scenes(dataset_dir: Path) -> list[str]:
+    """Returns all scenes (directories with reference images) of a dataset directory."""
+    return [name for name in list_sorted_directories(dataset_dir) if (dataset_dir / name / 'gt').exists()]
 
 
-def write_empty_config_file(path: Path):
-    """write and a default config file to the given base directory."""
-    # get scenes and methods
-    scenes = list_sorted_directories(path)
-    methods = list_sorted_directories(path / scenes[0])
-    methods = [method for method in methods if method != 'gt' and not method.startswith('_')]
-    # generate a default config dict
-    example_config_dict = {
-        'METRICS': ['PSNR', 'SSIM', 'LPIPS_vgg'],
-        'SCENES': scenes,
-        'METHODS': methods,
-    }
-    # write the config dict to a yaml file
-    with open(str(path / 'config.yaml'), 'w') as f:
-        yaml.dump(example_config_dict, f, default_flow_style=False, indent=4, canonical=False, sort_keys=False)
-
-
-@torch.no_grad()
-def compute_metrics(
-    results_path: Path,
-    targets: list[torch.Tensor],
-    mask_images: list[torch.Tensor | None],
-    metrics: list[torchmetrics.Metric],
-    metric_requires_mask: list[bool],
-) -> list[float]:
-    """Calculate quality metrics."""
-    method_name = results_path.name
-    image_filenames = [name for name in list_sorted_files(results_path) if name.endswith('.png') or name.endswith('.jpg') or name.endswith('.jpeg')]
-    results = load_images([
-        str(results_path / name) for name in image_filenames
-    ], scale_factor=None, num_threads=4, desc=f'loading {method_name} images')[0]
-    metric_values = [[] for _ in metrics]
-    for result, target, mask in Logger.log_progress(zip(results, targets, mask_images), total=len(results), desc=f'calculate {method_name} metrics', leave=False):
-        for metric, values, with_mask in zip(metrics, metric_values, metric_requires_mask):
-            if with_mask:
-                if mask is None:
-                    values.append(0.0)
-                else:
-                    values.append(metric(result.cuda(), target.cuda(), mask.cuda()))
-            else:
-                values.append(metric(result[None].cuda(), target[None].cuda()).item())
-    return [mean(values) for values in metric_values]
-
-
-def main(root_dir: Path, config_only: bool):
-    Logger.set_mode(Logger.MODE_VERBOSE)
-    config_path = root_dir / 'config.yaml'
-    Logger.log_info(f'reading config file from {config_path}')
+def load_config(dataset_dir: Path) -> dict[str, Any]:
+    """Loads the config file of a dataset, writing a default config listing all scenes and methods if it does not exist."""
+    config_path = dataset_dir / 'config.yaml'
     if not config_path.exists():
-        Logger.log_info('config file not found -> creating default config file')
-        config = write_empty_config_file(root_dir)
-    else:
-        with open(config_path, 'r') as f:
-            config = yaml.safe_load(f)
+        Logger.log_info(f'writing default config file to {config_path}')
+        scene_names = list_scenes(dataset_dir)
+        config = {
+            'METRICS': ['PSNR', 'SSIM', 'LPIPS_vgg'],
+            'SCENES': scene_names,
+            'METHODS': list(dict.fromkeys(
+                name
+                for scene_name in scene_names
+                for name in list_sorted_directories(dataset_dir / scene_name)
+                if name != 'gt' and not name.startswith('_')
+            )),
+            'UNRANKED': [],
+        }
+        with open(config_path, 'w') as f:
+            yaml.dump(config, f, sort_keys=False)
+    with open(config_path) as f:
+        return yaml.safe_load(f)
+
+
+def get_latex_rows(table: dict[str, list[str]], method_names: list[str]) -> list[list[str]]:
+    """Returns the rows of the given methods, in the given order."""
+    return [[escape_latex(method_name)] + table[method_name] for method_name in method_names]
+
+
+def process_dataset(dataset_dir: Path, config: dict[str, Any]) -> dict[str, dict[str, float | None]]:
+    """Writes the tables of a dataset and returns the per-method averages of each metric (None if not available)."""
+    metric_names = config['METRICS']
+    scene_names = config['SCENES']
+    method_names = config['METHODS']
+    unranked_method_names = config.get('UNRANKED', [])
+    all_method_names = list(dict.fromkeys(unranked_method_names + method_names))
+    metrics = [known_metrics[metric_name] for metric_name in metric_names]
+    # compute metrics, values[method_name][j] holds the values of metric j on all scenes followed by their average
+    # (None if not available, the average only if all scenes are available)
+    evaluator = MetricEvaluator(metric_names)
+    values = {method_name: [[] for _ in metrics] for method_name in all_method_names}
+    for scene_name in scene_names:
+        Logger.log_info(f'processing scene {dataset_dir.name}/{scene_name}')
+        for method_name, scene_values in evaluator.evaluate_scene(dataset_dir / scene_name, all_method_names).items():
+            for metric_values, value in zip(values[method_name], scene_values):
+                metric_values.append(value)
+    for method_values in values.values():
+        for metric_values in method_values:
+            metric_values.append(None if None in metric_values else mean(metric_values))
+    # tables[metric_name][method_name] holds the formatted values and average
+    tables = {
+        metric_name: {method_name: [metric.format(value) for value in values[method_name][metric_index]] for method_name in all_method_names}
+        for metric_index, (metric_name, metric) in enumerate(zip(metric_names, metrics))
+    }
+    with open(dataset_dir / 'metrics.txt', 'w') as f:
+        f.write('\n\n'.join(
+            f'{metric_name}\n' + tabulate(
+                [[method_name] + row for method_name, row in table.items()],
+                ['Method'] + scene_names + ['Average'],
+                colalign=['left'] + ['center'] * (len(scene_names) + 1),
+                disable_numparse=True,
+            )
+            for metric_name, table in tables.items()
+        ) + '\n')
+    with open(dataset_dir / 'latex_tables.txt', 'w') as f:
+        f.write(build_latex_table(
+            tabulars=[
+                build_latex_tabular(
+                    table=rank_and_color(get_latex_rows(tables[metric_name], method_names), [metric.higher_is_better] * (len(scene_names) + 1)),
+                    unranked=get_latex_rows(tables[metric_name], unranked_method_names),
+                    metric_name=metric_name,
+                    higher_is_better=metric.higher_is_better,
+                    dataset_name=dataset_dir.name,
+                    scene_names=scene_names,
+                )
+                for metric_name, metric in zip(metric_names, metrics)
+            ],
+            dataset_name=dataset_dir.name,
+        ) + '\n')
+    Logger.log_info(f'tables written to {dataset_dir}')
+    return {
+        method_name: {metric_name: metric_values[-1] for metric_name, metric_values in zip(metric_names, values[method_name])}
+        for method_name in all_method_names
+    }
+
+
+def write_aggregated_table(root_dir: Path, configs: dict[Path, dict[str, Any]], averages: dict[Path, dict[str, dict[str, float | None]]]) -> None:
+    """Writes a table with the per-dataset averages of the metrics shared by all configs and the methods of any config."""
+    first_config = next(iter(configs.values()))
+    metric_names = [metric_name for metric_name in first_config['METRICS'] if all(metric_name in config['METRICS'] for config in configs.values())]
+    for dataset_dir, config in configs.items():
+        if dropped_metric_names := [metric_name for metric_name in config['METRICS'] if metric_name not in metric_names]:
+            Logger.log_info(f'metrics {", ".join(dropped_metric_names)} of dataset {dataset_dir.name} are not shared by all datasets -> not aggregated')
+    unranked_method_names = list(dict.fromkeys(method_name for config in configs.values() for method_name in config.get('UNRANKED', [])))
+    method_names = list(dict.fromkeys(method_name for config in configs.values() for method_name in config['METHODS'] if method_name not in unranked_method_names))
+    metrics = [known_metrics[metric_name] for metric_name in metric_names]
+    rows = {
+        method_name: [
+            metric.format(averages[dataset_dir].get(method_name, {}).get(metric_name))
+            for dataset_dir in configs
+            for metric_name, metric in zip(metric_names, metrics)
+        ]
+        for method_name in dict.fromkeys(unranked_method_names + method_names)
+    }
+    higher_is_better = [metric.higher_is_better for metric in metrics]
+    with open(root_dir / 'latex_tables_aggregated.txt', 'w') as f:
+        f.write(build_latex_aggregated_table(
+            table=rank_and_color(get_latex_rows(rows, method_names), higher_is_better * len(configs)),
+            unranked=get_latex_rows(rows, unranked_method_names),
+            metric_names=metric_names,
+            higher_is_better=higher_is_better,
+            dataset_names=[dataset_dir.name for dataset_dir in configs],
+        ) + '\n')
+    Logger.log_info(f'aggregated table written to {root_dir}')
+
+
+def main(*, root_dir: Path, multiple_datasets: bool, config_only: bool) -> None:
+    dataset_dirs = [root_dir / name for name in list_sorted_directories(root_dir) if list_scenes(root_dir / name)] if multiple_datasets else [root_dir]
+    configs = {dataset_dir: load_config(dataset_dir) for dataset_dir in dataset_dirs}
     if config_only:
         return
-    # gather methods, scenes and metrics
-    Logger.log_info(f'processing results for {root_dir.name}')
-    scene_names = config['SCENES']
-    gt_name = 'gt'
-    method_names = config['METHODS']
-    metric_names = config['METRICS']
-    for metric_name in metric_names:
-        if metric_name not in known_metrics:
-            Logger.log_error(f'requested unknown metric: {metric_name} -> exiting')
-            return
-    metric_functions = [known_metrics[metric_name][0] for metric_name in metric_names]
-    metric_formatting = [known_metrics[metric_name][1] for metric_name in metric_names]
-    metric_requires_mask = [known_metrics[metric_name][2] for metric_name in metric_names]
-    results = {
-        metric_name: [[] for _ in method_names]
-        for metric_name in metric_names
-    }
-    # calculate metrics
-    for scene_name in scene_names:
-        Logger.log_info(f'processing scene {scene_name}')
-        scene_path = root_dir / scene_name
-        gt_path = scene_path / gt_name
-        if not gt_path.exists():
-            Logger.log_info(f'no ground truth images available for scene {scene_name} -> exiting')
-            return
-        gt_images = load_images([
-            str(gt_path / name) for name in list_sorted_files(gt_path) if name.endswith('.png') or name.endswith('.jpg') or name.endswith('.jpeg')
-        ], scale_factor=None, num_threads=4, desc='loading reference images')[0]
-        mask_path = scene_path / '_mask'
-        if mask_path.exists():
-            mask_images = load_images([
-                str(mask_path / name) for name in list_sorted_files(mask_path) if name.endswith('.png') or name.endswith('.jpg') or name.endswith('.jpeg')
-            ], scale_factor=None, num_threads=4, desc='loading masks')[0]
-            mask_images = [mask_image[:, :1] for mask_image in mask_images]
-        else:
-            if max(metric_requires_mask):
-                Logger.log_warning(f'mask required for metric calculation but no mask images found for scene {scene_name} -> values will default to zero')
-            mask_images = [None] * len(gt_images)
-        for method_name in method_names:
-            method_path = scene_path / method_name
-            if not method_path.exists():
-                Logger.log_warning(f'no results available for method {method_name} on scene {scene_name} -> filling with zeros')
-                for metric_name in metric_names:
-                    results[metric_name][method_names.index(method_name)].append(0.0)
-            else:
-                scene_metrics = compute_metrics(method_path, gt_images, mask_images, metric_functions, metric_requires_mask)
-                for metric_name, metric_value in zip(metric_names, scene_metrics):
-                    results[metric_name][method_names.index(method_name)].append(metric_value)
-    # build tables
-    headers = ['method'] + scene_names + ['mean']
-    metric_tables = {
-        metric_name: [
-            [method_name]
-            + [metric_formatting[metric_names.index(metric_name)](scene_result) for scene_result in results[metric_name][method_names.index(method_name)]]
-            + [metric_formatting[metric_names.index(metric_name)](mean(results[metric_name][method_names.index(method_name)]))]
-            for method_name in method_names
-        ]
-        for metric_name in metric_names
-    }
-    # write output files
-    with open(root_dir / 'metrics.txt', 'w') as f:
-        f.write('\n\n'.join(
-            f'{metric_name}\n{tabulate(metric_table, headers, colalign=["left"] + ["center"] * (len(metric_table[0]) - 1), disable_numparse=True)}'
-            for metric_name, metric_table in metric_tables.items()
-        ))
-    with open(root_dir / 'latex_tables.txt', 'w') as f:
-        f.write('\n\n'.join(
-            f'% {metric_name} (format: {table_format})\n{tabulate(metric_table, headers, colalign=["left"] + ["center"] * (len(metric_table[0]) - 1), disable_numparse=True, tablefmt=table_format)}'
-            for table_format in ['latex', 'latex_raw', 'latex_booktabs', 'latex_longtable', 'plain']
-            for metric_name, metric_table in metric_tables.items()
-        ))
+    torch.hub.set_dir(str(Framework.Directories.CACHE_DIR))  # usually set by Framework.setup(), which needs a training config
+    averages = {dataset_dir: process_dataset(dataset_dir, config) for dataset_dir, config in configs.items()}
+    if multiple_datasets:
+        write_aggregated_table(root_dir, configs, averages)
 
 
 if __name__ == '__main__':
-    warnings.filterwarnings("ignore")
-    # Parse command line arguments.
+    warnings.filterwarnings('ignore')
     parser = ArgumentParser(
         prog='generate_tables.py',
-        description='Computes and tabulates image quality metrics for multiple methods and scenes.'
+        description='Computes and tabulates image quality metrics for multiple methods on the scenes of a dataset.'
     )
     parser.add_argument(
-        '-d', '--dir', action='store', dest='results_root_dir', default=None,
-        metavar='path/to/dataset/results/directory', required=True,
+        '-d', '--dir', action='store', dest='root_dir', default=None,
+        metavar='path/to/results/directory', required=True,
         help='A directory containing test set renderings of various methods for each scene of a dataset.'
     )
     parser.add_argument(
+        '-m', '--multiple_datasets', action='store_true', dest='multiple_datasets',
+        help='If set, processes every subdirectory of the given directory as a dataset and writes an additional aggregated table.'
+    )
+    parser.add_argument(
         '-c', '--config_only', action='store_true', dest='config_only',
-        help='If set, only writes a default config file to the root directory (if it does not already exist), without processing any results.'
+        help='If set, only writes default config files (if they do not exist yet) without computing any metrics.'
     )
     args, _ = parser.parse_known_args()
-    # run main
-    main(Path(args.results_root_dir), args.config_only)
+    Logger.set_mode(Logger.MODE_VERBOSE)
+    main(root_dir=Path(args.root_dir), multiple_datasets=args.multiple_datasets, config_only=args.config_only)
