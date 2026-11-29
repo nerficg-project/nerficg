@@ -45,7 +45,7 @@ def main(*, base_path: Path, output_path: Path | None, recursive: bool, file_pat
         command = [
             'conda', 'create',
             '--name', ENV_NAME,
-            'python=3.8',
+            'python=3.10',
         ]
         if subprocess.run(command, check=False).returncode != 0:
             Logger.log_error(f'Failed to create conda environment "{ENV_NAME}" using command: {" ".join(command)}')
@@ -59,7 +59,7 @@ def main(*, base_path: Path, output_path: Path | None, recursive: bool, file_pat
             'pip', 'install',
             'torch',
             'torchvision',
-            '--index-url', 'https://download.pytorch.org/whl/cu118',
+            '--index-url', 'https://download.pytorch.org/whl/cu128',
         ]
         if subprocess.run(command, check=False).returncode != 0:
             Logger.log_error(f'Failed to install PyTorch using command: {" ".join(command)}')
