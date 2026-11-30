@@ -10,7 +10,7 @@ import torch
 import Framework
 from Cameras.Base import BaseCamera
 from Cameras.utils import SharedCameraSettings, look_at
-from Datasets.utils import BasicPointCloud, AxisAlignedBox, View, RayCollection, RayBatch
+from Datasets.utils import BasicPointCloud, TemporalPointCloud, AxisAlignedBox, View, RayCollection, RayBatch
 from Methods.Base.utils import CallbackTimer
 from Logging import Logger
 
@@ -36,7 +36,7 @@ class BaseDataset(Framework.Configurable, ABC, Iterable[View]):
         self.subsets = ['train', 'test', 'val']
         self.mode = 'train'
         self._bounding_box: AxisAlignedBox | None = None
-        self._point_cloud: BasicPointCloud | None = None  # TODO: only load on demand
+        self._point_cloud: BasicPointCloud | TemporalPointCloud | None = None  # TODO: only load on demand
         self._camera_settings = SharedCameraSettings(
             background_color=np.array(self.BACKGROUND_COLOR, dtype=np.float32),
             near_plane=float(self.NEAR_PLANE),
@@ -113,15 +113,15 @@ class BaseDataset(Framework.Configurable, ABC, Iterable[View]):
         )
 
     @property
-    def point_cloud(self) -> BasicPointCloud | None:
+    def point_cloud(self) -> BasicPointCloud | TemporalPointCloud | None:
         """Returns the dataset's point cloud."""
         return self._point_cloud
 
     @point_cloud.setter
-    def point_cloud(self, new_point_cloud: BasicPointCloud) -> None:
+    def point_cloud(self, new_point_cloud: BasicPointCloud | TemporalPointCloud) -> None:
         """Sets the dataset's point cloud."""
-        if not isinstance(new_point_cloud, BasicPointCloud):
-            raise Framework.DatasetError(f'point cloud must be specified as BasicPointCloud, got {type(new_point_cloud)}')
+        if not isinstance(new_point_cloud, BasicPointCloud | TemporalPointCloud):
+            raise Framework.DatasetError(f'point cloud must be specified as BasicPointCloud or TemporalPointCloud, got {type(new_point_cloud)}')
         if self._point_cloud is not None:
             Logger.log_warning(f'overwriting existing point cloud: {self._point_cloud}')
         self._point_cloud = new_point_cloud

@@ -386,6 +386,66 @@ class BasicPointCloud:
         return cls(positions=torch.from_numpy(positions), colors=torch.from_numpy(colors))
 
 
+@dataclass(kw_only=True)
+class KeyframePointCloud(BasicPointCloud):
+    """Points of a dynamic scene at one keyframe."""
+    timestamp: float  # in normalized time
+    velocities: torch.Tensor | None = None  # (N, 3) tensor containing the velocities in scene units per unit of normalized time (optional)
+
+    def __post_init__(self):
+        if self.velocities is not None and self.velocities.shape != self.positions.shape:
+            raise Framework.DatasetError(f'velocities must have the same shape as positions, got {self.velocities.shape} vs {self.positions.shape}')
+        super().__post_init__()
+
+    def __repr__(self):
+        return f'KeyframePointCloud with {self.n_points:,}{" colored" if self.colors is not None else ""} points at t={self.timestamp:.3f}'
+
+    def transform(self, transform: torch.Tensor | np.ndarray) -> None:
+        super().transform(transform)
+        if self.velocities is not None:
+            self.velocities = self.velocities @ torch.as_tensor(transform[:3, :3], dtype=torch.float32, device=self.velocities.device).T
+
+    def normalize(self, center: torch.Tensor, scale: float | torch.Tensor) -> None:
+        super().normalize(center, scale)
+        if self.velocities is not None:
+            self.velocities *= scale
+
+
+@dataclass
+class TemporalPointCloud:
+    """Point cloud of a dynamic scene, i.e., static points and dynamic points at each keyframe."""
+    static: BasicPointCloud | None = None
+    keyframes: list[KeyframePointCloud] = field(default_factory=list)
+
+    def __post_init__(self):
+        if self.static is None and not self.keyframes:
+            raise Framework.DatasetError('a temporal point cloud needs static points or keyframes')
+        self.keyframes.sort(key=lambda keyframe: keyframe.timestamp)
+
+    def __repr__(self):
+        n_static = self.static.n_points if self.static is not None else 0
+        return f'TemporalPointCloud with {n_static:,} static points and {sum(keyframe.n_points for keyframe in self.keyframes):,} points over {len(self.keyframes)} keyframes'
+
+    @property
+    def clouds(self) -> list[BasicPointCloud]:
+        return ([self.static] if self.static is not None else []) + self.keyframes
+
+    def to(self, dtype: torch.dtype | None = None, device: torch.device | None = None) -> None:
+        for cloud in self.clouds:
+            cloud.to(dtype, device)
+
+    def transform(self, transform: torch.Tensor | np.ndarray) -> None:
+        for cloud in self.clouds:
+            cloud.transform(transform)
+
+    def normalize(self, center: torch.Tensor, scale: float | torch.Tensor) -> None:
+        for cloud in self.clouds:
+            cloud.normalize(center, scale)
+
+    def get_aabb(self, tolerance_factor: float = 0.1, filter_outliers_percentage: float | None = None) -> 'AxisAlignedBox':
+        return BasicPointCloud(torch.cat([cloud.positions for cloud in self.clouds])).get_aabb(tolerance_factor, filter_outliers_percentage)
+
+
 @dataclass
 class AxisAlignedBox:
     data: torch.Tensor  # (2, 3) tensor containing the min and max corners
