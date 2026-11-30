@@ -160,6 +160,12 @@ __Q:__ Commercial use?
 
 __A:__ Our base framework is licensed under the MIT license, which permits commercial use.
 However, some optional extensions and third-party modules use licenses that prohibit or restrict commercial use:
+- `src/Optim/point_cloud_utils.py` uses [RoMa v2](https://github.com/Parskatt/RoMaV2) to compute dense point clouds.
+While RoMa v2 itself is MIT-licensed, its pretrained weights contain DINOv3 weights, which are subject to the
+[DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/).
+It permits commercial use but requires a "Built with DINOv3" attribution and prohibits military, nuclear, espionage,
+weapons, and ITAR-regulated use.
+Setting `_ALLOW_DINOV3_LICENSED_CODE = False` removes the dependency, which disables dense point cloud computation.
 - `src/Optim/segmentation_utils.py` uses [SegFormer](https://github.com/NVlabs/SegFormer/) / 
 [SAM3](https://github.com/facebookresearch/sam3) to compute semantic
 segmentation masks. Their code and pretrained weights are subject to the
