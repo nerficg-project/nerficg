@@ -1,5 +1,5 @@
 """
-Visual/Trajectories/Ellipse.py: A camera trajectory for inward-facing captures, following an elliptical path around scene center.
+Visual/Trajectories/EllipsePath.py: An elliptical trajectory around the scene center for inward-facing scenes.
 Adapted from ZipNeRF (https://github.com/jonbarron/camp_zipnerf).
 """
 
@@ -7,34 +7,40 @@ import numpy as np
 import torch
 
 import Framework
-from Cameras.Base import BaseCamera
 from Cameras.Perspective import PerspectiveCamera
 from Datasets.utils import View, compute_scaled_image_size, transform_poses_pca, rescale_poses_to_unit_cube
-from Visual.Trajectories.utils import CameraTrajectory
+from Visual.Trajectories.utils import CameraTrajectory, Frozen, TimeSchedule
 
 
-class ellipse_path(CameraTrajectory):
-    """A camera trajectory for inward-facing captures, following an elliptical path around scene center."""
+class EllipsePath(CameraTrajectory):
+    """An elliptical trajectory around the scene center for inward-facing scenes, by default freezing time at the first
+    reference view."""
 
-    def __init__(self, n_views: int = 480, resolution: int = None) -> None:
-        super().__init__()
+    def __init__(self, n_views: int = 480, resolution: int | None = None, time: TimeSchedule = Frozen()) -> None:
+        super().__init__(time)
         self.n_views = n_views  # 480 for 60 FPS mipNeRF360 result videos
         self.resolution = resolution  # None for original resolution, 720 for 720p, 1080 for 1080p, etc.
 
-    def _generate(self, default_camera: BaseCamera, reference_views: list[View]) -> list[View]:
-        """Generates the camera trajectory using a list of reference views."""
-        camera = PerspectiveCamera(
-            shared_settings=default_camera.shared_settings, width=default_camera.width, height=default_camera.height,
+    def _generate(self, reference_views: list[View]) -> tuple[np.ndarray, View]:
+        """Returns the poses of the camera path and its target view, which uses a new camera."""
+        target_view = reference_views[0].to_simple()
+        reference_camera = target_view.camera
+        target_view.camera = PerspectiveCamera(
+            shared_settings=reference_camera.shared_settings, width=reference_camera.width, height=reference_camera.height,
         )
-        if isinstance(default_camera, PerspectiveCamera):
-            camera.focal_x = default_camera.focal_x
-            camera.focal_y = default_camera.focal_y
-            camera.center_x = default_camera.center_x
-            camera.center_y = default_camera.center_y
+        if isinstance(reference_camera, PerspectiveCamera):
+            target_view.camera.focal_x = reference_camera.focal_x
+            target_view.camera.focal_y = reference_camera.focal_y
+            target_view.camera.center_x = reference_camera.center_x
+            target_view.camera.center_y = reference_camera.center_y
             # TODO: could also copy distortion, but do we want that?
-            # camera.distortion = deepcopy(default_camera.distortion)
+            # target_view.camera.distortion = deepcopy(reference_camera.distortion)
+        if self.resolution is not None:
+            scale = self.resolution / target_view.camera.height
+            target_width, target_height = compute_scaled_image_size((target_view.camera.width, target_view.camera.height), scale)
+            target_view.camera.set_resolution(target_width, target_height)
         # create ellipse path around the camera positions for mipNeRF360-style videos
-        ellipse_path_poses = generate_ellipse_path(
+        poses = get_ellipse_poses(
             poses=np.stack([view.c2w_numpy for view in reference_views]),
             n_views=self.n_views,
             z_variation=0.0,  # How much height variation in render path.
@@ -45,29 +51,10 @@ class ellipse_path(CameraTrajectory):
             render_rotate_yaxis=0.0,  # Rotate camera around y-axis.
             lock_up=False,  # If True, locks the up axis (good for sideways paths).
         )
-        if self.resolution is not None:
-            scale = self.resolution / camera.height
-            target_width, target_height = compute_scaled_image_size((camera.width, camera.height), scale)
-            scale_x = target_width / camera.width
-            scale_y = target_height / camera.height
-            camera.width, camera.height = target_width, target_height
-            camera.focal_x *= scale_x
-            camera.focal_y *= scale_y
-            camera.center_x *= scale_x
-            camera.center_y *= scale_y
-        views = []
-        for frame_idx, pose in enumerate(ellipse_path_poses):
-            views.append(View(
-                camera=camera,
-                camera_index=0,
-                frame_idx=frame_idx,
-                global_frame_idx=0,
-                c2w=pose,
-            ))
-        return views
+        return poses, target_view
 
 
-def generate_ellipse_path(
+def get_ellipse_poses(
     poses: np.ndarray,
     n_views: int = 120,
     z_variation: float = 0.0,
