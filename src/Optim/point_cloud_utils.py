@@ -5,13 +5,15 @@ The approach follows the initialization proposed in EDGS (see https://arxiv.org/
 
 import logging
 from contextlib import contextmanager
+from typing import Iterable
 
 import torch
 
 import Framework
 from Cameras.Perspective import PerspectiveCamera
+from CudaUtils.KNN3D import knn
 from Datasets.Base import BaseDataset
-from Datasets.utils import BasicPointCloud, View
+from Datasets.utils import BasicPointCloud, KeyframePointCloud, TemporalPointCloud, View
 from Logging import Logger
 from Optim.Samplers.TorchLoader import get_ordered_dataloader
 
@@ -100,6 +102,11 @@ def sample_image(image: torch.Tensor, uv: torch.Tensor) -> torch.Tensor:
     return torch.nn.functional.grid_sample(image[None], uv[None, None], mode='bilinear', align_corners=False)[0, :, 0]
 
 
+def sample_warps(warps: torch.Tensor, uv: torch.Tensor) -> torch.Tensor:
+    """Bilinearly samples warps (K, H, W, 2) at normalized [-1, 1] coordinates uv (N, 2) -> (K, N, 2)."""
+    return torch.nn.functional.grid_sample(warps.permute(0, 3, 1, 2), uv[None, None].expand(warps.shape[0], -1, -1, -1), mode='bilinear', align_corners=False)[:, :, 0].permute(0, 2, 1)
+
+
 def triangulate_queries(reference: View, neighbors: list[View], uv_reference: torch.Tensor, uv_neighbors: torch.Tensor, max_error: float) -> tuple[torch.Tensor, torch.Tensor]:
     """Triangulates reference pixels (N, 2) against their matches (K, N, 2) in normalized coordinates, keeping the best neighbor per
     point; returns the points (N, 3) and the mask of reprojection errors below max_error."""
@@ -151,6 +158,30 @@ def triangulate_reference_view(
     return points, colors, distances, uv_reference
 
 
+def camera_change_statistics(views: Iterable[View], keyframe_indices: list[int]) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Returns the temporal median plate of a static camera (3, H, W), the fraction of frames in which each pixel deviates from it
+    (H, W), the deviating pixels at the keyframes (K, H, W), and the 8-bit keyframes on the cpu (K, 3, H, W); a pixel deviates by more
+    than five robust noise levels (at least 10/255), tolerating one pixel of jitter."""
+    frames = torch.stack([(view.rgb * 255.0).round().to(torch.uint8) for view in views])  # (T, 3, H, W)
+    height, width = frames.shape[2:]
+    plate, mad = (torch.empty((3, height, width)) for _ in range(2))
+    for y in range(0, height, 64):  # row tiles bound the memory of the float copies
+        tile = frames[:, :, y:y + 64].float()
+        plate[:, y:y + 64] = tile.median(dim=0).values
+        mad[:, y:y + 64] = (tile - plate[:, y:y + 64]).abs().median(dim=0).values
+    threshold = torch.clamp_min(5.0 * 1.4826 * mad.amax(dim=0).median(), 10.0)
+    plate_max = torch.nn.functional.max_pool2d(plate[None], 3, stride=1, padding=1)[0]
+    plate_min = -torch.nn.functional.max_pool2d(-plate[None], 3, stride=1, padding=1)[0]
+
+    def changed(frame: torch.Tensor) -> torch.Tensor:
+        residual = torch.clamp_min(frame - plate_max, 0.0) + torch.clamp_min(plate_min - frame, 0.0)
+        mask = (residual.amax(dim=0) > threshold)[None, None].float()
+        return torch.nn.functional.max_pool2d(-torch.nn.functional.max_pool2d(-mask, 3, stride=1, padding=1), 3, stride=1, padding=1)[0, 0] > 0.5
+
+    masks = torch.stack([changed(frame.float()) for frame in frames])
+    return plate / 255.0, masks.sum(dim=0) / masks.shape[0], masks[keyframe_indices], frames[keyframe_indices].cpu()
+
+
 @torch.no_grad()
 def compute_dense_point_cloud(
     dataset: BaseDataset,
@@ -183,3 +214,112 @@ def compute_dense_point_cloud(
     positions, colors, distances, _ = (torch.cat(result) for result in zip(*results))
     Logger.log_info(f'triangulated {positions.shape[0]:,} points from {len(reference_indices)} reference views')
     return BasicPointCloud(positions, colors.clamp(0.0, 1.0)), distances
+
+
+@torch.no_grad()
+def compute_dense_4d_point_cloud(
+    dataset: BaseDataset,
+    static_point_cloud: BasicPointCloud | None = None,
+    keyframe_stride: int = 10,
+    n_static_samples_per_view: int = 40_000,
+    n_dynamic_samples_per_view: int = 1_000,
+    n_neighbors: int = 3,
+    max_reprojection_error: float = 1.0,
+    roma_setting: str = 'base',
+    max_change_fraction: float = 0.1,
+    max_line_of_sight_ratio: float = 3.0,
+    min_line_of_sight_jump: float = 0.02,
+    max_isolation: float = 5.0,
+    load_in_workers: bool = False,
+) -> tuple[TemporalPointCloud, torch.Tensor]:
+    """Returns a temporal point cloud of a multi-view video with static cameras and the static points' camera distances: the given point
+    cloud (or, without one, the triangulated temporal median plates, excluding pixels that change in more than max_change_fraction of
+    the frames) as static points, and the pixels deviating from the plates at every keyframe_stride-th frame, triangulated across the
+    cameras and tracked to the next keyframe for their velocity, as keyframes; tracks moving along the line of sight by more than
+    max_line_of_sight_ratio times across it and min_line_of_sight_jump times the camera distance get no velocity, and keyframe points
+    farther than max_isolation times the median from their three nearest neighbors are dropped. load_in_workers decodes the frames in
+    DataLoader workers (for image data that is not preloaded)."""
+    cameras: dict[tuple, list[View]] = {}
+    for view in dataset.train():  # the cameras do not move, so the position identifies the camera
+        cameras.setdefault(tuple(view.position_numpy.round(6).tolist()), []).append(view)
+    camera_views = [sorted(views, key=lambda view: view.timestamp) for views in cameras.values()]
+    n_frames = len(camera_views[0])
+    if len(camera_views) < 2 or any(len(views) != n_frames for views in camera_views):
+        raise Framework.DatasetError('dense 4d point clouds require at least two static cameras with one frame per timestamp each')
+    keyframe_indices = list(range(keyframe_stride // 2, n_frames, keyframe_stride))  # centered in the frames each keyframe represents
+    keyframe_times = [camera_views[0][index].timestamp for index in keyframe_indices]
+    plates, static_masks, change_masks, keyframe_frames = [], [], [], []
+    loader = get_ordered_dataloader([view for views in camera_views for view in views], ['rgb']) if load_in_workers else None
+    for views in Logger.log_progress(camera_views, desc='computing change statistics', leave=False):
+        plate, change_fractions, keyframe_masks, frames = camera_change_statistics(views if loader is None else (next(loader) for _ in views), keyframe_indices)
+        plates.append(plate)
+        static_masks.append(torch.nn.functional.max_pool2d((change_fractions > max_change_fraction)[None, None].float(), 11, stride=1, padding=5)[0, 0] < 0.5)  # 5 px margin to the moving content
+        change_masks.append(keyframe_masks)
+        keyframe_frames.append(frames)
+    del loader  # shuts the workers down
+    Logger.log_info(f'moving content covers {sum(mask.sum().item() for mask in change_masks) / sum(mask.numel() for mask in change_masks):.1%} of the keyframe pixels, '
+                    f'{1.0 - sum(mask.sum().item() for mask in static_masks) / sum(mask.numel() for mask in static_masks):.1%} of the plates are excluded')
+    first_frames = [views[0] for views in camera_views]
+    reference_indices, neighbor_indices = select_views(first_frames, len(first_frames), n_neighbors)
+    pairs = list(zip(reference_indices.tolist(), neighbor_indices.tolist()))
+    matcher = load_roma(roma_setting)
+    with highest_matmul_precision():
+        # static stage: the given point cloud, otherwise the plates triangulated as one static scene
+        if static_point_cloud is not None:
+            static_positions, static_colors = static_point_cloud.positions.cuda(), static_point_cloud.colors.cuda()
+            static_distances = torch.cdist(static_positions, torch.stack([view.position for view in first_frames])).min(dim=1).values
+        else:
+            results = [
+                triangulate_reference_view(matcher, first_frames[r], [first_frames[i] for i in ns], n_static_samples_per_view, max_reprojection_error,
+                                           images=[plates[i] for i in (r, *ns)], masks=[static_masks[i] for i in (r, *ns)])[:3]
+                for r, ns in Logger.log_progress(pairs, desc='triangulating the static plates', leave=False)
+            ]
+            static_positions, static_colors, static_distances = (torch.cat(result) for result in zip(*results))
+        Logger.log_info(f'static stage: {static_positions.shape[0]:,} points')
+        # dynamic stage: the deviating pixels per keyframe, tracked to the next keyframe for their velocity
+        keyframes, n_tracked, matches = [], 0, {}  # (keyframe, reference) -> neighbor matches, shared by triangulation and tracking
+        for k, frame_index in enumerate(Logger.log_progress(keyframe_indices, desc='triangulating the moving content', leave=False)):
+            next_k = k + 1 if k + 1 < len(keyframe_indices) else k - 1  # the last keyframe tracks backward
+            # keyframe images of all cameras, converted as by the image loader
+            images, next_images = ([(frames[index].float() / 255).cuda() for frames in keyframe_frames] for index in (k, next_k))
+            matches = {key: value for key, value in matches.items() if key[0] >= k - 1}  # the last keyframe tracks into the previous one
+            results = []
+            for r, ns in pairs:
+                reference, neighbors = camera_views[r][frame_index], [camera_views[i][frame_index] for i in ns]
+                if (k, r) not in matches:
+                    matches[k, r] = match_views(matcher, images[r], [images[i] for i in ns])
+                positions, colors, _, uv = triangulate_reference_view(
+                    matcher, reference, neighbors, n_dynamic_samples_per_view, max_reprojection_error,
+                    images=[images[i] for i in (r, *ns)], masks=[change_masks[i][k] for i in (r, *ns)], matches=matches[k, r])
+                velocities = torch.zeros_like(positions)
+                if positions.shape[0] > 0 and next_k >= 0:
+                    # the points' pixels at the next keyframe, triangulated against that frame's neighbors
+                    next_reference, next_neighbors = camera_views[r][keyframe_indices[next_k]], [camera_views[i][keyframe_indices[next_k]] for i in ns]
+                    temporal_warps, temporal_overlap = match_views(matcher, images[r], [next_images[r]])
+                    uv_next = sample_warps(temporal_warps, uv)[0]
+                    if (next_k, r) not in matches:
+                        matches[next_k, r] = match_views(matcher, next_images[r], [next_images[i] for i in ns])
+                    next_positions, valid = triangulate_queries(next_reference, next_neighbors, uv_next, sample_warps(matches[next_k, r][0], uv_next), max_reprojection_error)
+                    confident = sample_image(temporal_overlap, uv)[0] > 0.05
+                    still_moving = sample_image(change_masks[r][next_k][None].float(), uv_next)[0] > 0.25
+                    # a depth jump between the two triangulations (e.g. onto the background) moves the point along the line of sight
+                    offsets, displacements = positions - reference.position, next_positions - positions
+                    distances = offsets.norm(dim=-1)
+                    along = (displacements * offsets).sum(dim=-1).abs() / distances
+                    across = torch.linalg.cross(displacements, offsets).norm(dim=-1) / distances
+                    no_depth_jump = (along <= max_line_of_sight_ratio * across) | (along <= min_line_of_sight_jump * distances)
+                    tracked = valid & confident & still_moving & no_depth_jump
+                    velocities[tracked] = (next_positions[tracked] - positions[tracked]) / (keyframe_times[next_k] - keyframe_times[k])
+                results.append((positions, colors, velocities))
+            positions, colors, velocities = (torch.cat(result) for result in zip(*results))
+            if positions.shape[0] > 3:  # isolated points are mismatches and would get large initial scales
+                isolation = knn(positions, 3)[0].mean(dim=1).sqrt()
+                keep = isolation <= max_isolation * isolation.median()
+                positions, colors, velocities = positions[keep], colors[keep], velocities[keep]
+            n_tracked += (velocities != 0.0).any(dim=1).sum().item()
+            keyframes.append(KeyframePointCloud(positions, colors.clamp(0.0, 1.0), timestamp=keyframe_times[k], velocities=velocities))
+    del matcher
+    torch.cuda.empty_cache()
+    n_dynamic = sum(keyframe.n_points for keyframe in keyframes)
+    Logger.log_info(f'dynamic stage: {n_dynamic:,} points over {len(keyframes)} keyframes, {n_tracked / max(n_dynamic, 1):.1%} with a tracked velocity')
+    return TemporalPointCloud(BasicPointCloud(static_positions, static_colors.clamp(0.0, 1.0)), keyframes), static_distances
