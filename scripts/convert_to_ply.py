@@ -5,20 +5,12 @@
 from argparse import ArgumentParser
 from pathlib import Path
 
-from plyfile import PlyData, PlyElement
-import numpy as np
-
 import utils
 with utils.DiscoverSourcePath():
     import Framework
     from Logging import Logger
     from Implementations import Methods as MI
-
-
-def save_as_ply(output_path: Path, ply_data_dict: dict[str, np.ndarray | list[str]], use_ascii: bool) -> None:
-    elements = [PlyElement.describe(data, key) for key, data in ply_data_dict.items() if key != 'comments']  # noqa
-    comments = ply_data_dict.get('comments', [])
-    PlyData(elements=elements, text=use_ascii, comments=comments).write(output_path)
+    from Datasets.utils import save_ply_dict
 
 
 def main(*, base_dir: Path, use_ascii: bool) -> None:
@@ -37,7 +29,7 @@ def main(*, base_dir: Path, use_ascii: bool) -> None:
 
     if ply_data_dict:
         # create and write .ply file
-        save_as_ply(base_dir / 'final.ply', ply_data_dict, use_ascii)
+        save_ply_dict(base_dir / 'final.ply', ply_data_dict, use_ascii)
         Logger.log_info('done')
     else:
         Logger.log_warning('model does not support ply export')

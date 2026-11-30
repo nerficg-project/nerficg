@@ -3,7 +3,7 @@
 import os
 from copy import deepcopy
 from pathlib import Path
-from typing import Iterator, Callable, Any
+from typing import Iterator, Callable, Any, NamedTuple
 import natsort
 from dataclasses import dataclass, fields, field
 import math
@@ -13,7 +13,7 @@ import torch
 from torch.multiprocessing import Pool
 from torchvision import io
 from PIL import Image
-from plyfile import PlyData
+from plyfile import PlyData, PlyElement
 
 from Cameras.Base import BaseCamera
 import Framework
@@ -275,6 +275,42 @@ def save_optical_flow(filename: Path, optical_flow: torch.Tensor) -> None:
         np.array([202021.25], dtype=np.float32).tofile(f)
         np.array([optical_flow.shape[1], optical_flow.shape[0]], dtype=np.int32).tofile(f)
         optical_flow.astype(np.float32).tofile(f)
+
+
+# vertex properties of ply files in the layout of the original 3DGS implementation (f_rest_* follow for higher SH degrees)
+GAUSSIAN_PLY_PROPERTIES = ('x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3')
+
+
+class GaussianPlyLayout(NamedTuple):
+    """Vertex properties of a ply-compatible dictionary compared to the layout of the original 3DGS implementation."""
+    missing: list[str]  # properties of the layout that are not present, including gaps in the f_rest_* indices
+    additional: list[str]  # properties outside the layout, e.g., normals or method-specific attributes
+    sh_degree: int | None  # None if the number of f_rest_* properties does not match any SH degree
+
+
+def check_gaussian_ply(ply_dict: dict[str, np.ndarray | list[str]]) -> GaussianPlyLayout:
+    """Compares the vertex properties of a ply-compatible dictionary (see BaseModel.get_ply_dict) to the layout of the
+    original 3DGS implementation. It is valid if nothing is missing and sh_degree is not None."""
+    names = ply_dict['vertex'].dtype.names if 'vertex' in ply_dict else ()
+    n_rest = sum(name.startswith('f_rest_') for name in names)
+    expected = GAUSSIAN_PLY_PROPERTIES + tuple(f'f_rest_{i}' for i in range(n_rest))
+    missing = [name for name in expected if name not in names]
+    additional = [name for name in names if name not in expected]
+    # SH degree d has 3 * ((d + 1)^2 - 1) f_rest_* coefficients
+    sh_degree = next((degree for degree in range(n_rest + 1) if 3 * ((degree + 1) ** 2 - 1) == n_rest), None)
+    return GaussianPlyLayout(missing, additional, sh_degree)
+
+
+def load_ply_dict(path: Path) -> dict[str, np.ndarray | list[str]]:
+    """Reads a ply file into a ply-compatible dictionary (see BaseModel.get_ply_dict)."""
+    ply = PlyData.read(str(path))
+    return {element.name: element.data for element in ply.elements} | {'comments': list(ply.comments)}
+
+
+def save_ply_dict(path: Path, ply_dict: dict[str, np.ndarray | list[str]], use_ascii: bool = False) -> None:
+    """Writes a ply-compatible dictionary (see BaseModel.get_ply_dict) to a ply file."""
+    elements = [PlyElement.describe(data, key) for key, data in ply_dict.items() if key != 'comments']
+    PlyData(elements=elements, text=use_ascii, comments=ply_dict.get('comments', [])).write(str(path))
 
 
 @dataclass
