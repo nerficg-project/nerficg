@@ -1,11 +1,26 @@
 #include <cuda_runtime.h>
-#include <curand_philox4x32_x.h>
 #include <cstdint>
 #include <mutex>
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
 #include <ATen/cuda/CUDAGeneratorImpl.h>
 #include <c10/cuda/CUDAGuard.h>
+#if defined(__HIP_PLATFORM_AMD__) || defined(USE_ROCM)
+// hipRAND has no counterpart of curand_Philox4x32_10, so define the same
+// Philox4x32-10 bijection (Random123): ten rounds with the key bumped in between.
+__device__ inline uint4 curand_Philox4x32_10(uint4 counter, uint2 key) {
+    for (int round = 0; round < 10; round++) {
+        if (round > 0) key = make_uint2(key.x + 0x9E3779B9u, key.y + 0xBB67AE85u);
+        const uint32_t hi0 = __umulhi(0xD2511F53u, counter.x);
+        const uint32_t hi1 = __umulhi(0xCD9E8D57u, counter.z);
+        counter = make_uint4(hi1 ^ counter.y ^ key.x, 0xCD9E8D57u * counter.z, hi0 ^ counter.w ^ key.y, 0xD2511F53u * counter.x);
+    }
+    return counter;
+}
+#define __trap() __builtin_trap()
+#else
+#include <curand_philox4x32_x.h>
+#endif
 
 __global__ void multinomial_cu(
     const double* __restrict__ cdf,
