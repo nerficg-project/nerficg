@@ -84,6 +84,17 @@ A flexible PyTorch framework for simple and efficient implementation of radiance
 	```
 
 
+## Adding External Methods
+
+Additional methods developed by our group, e.g., [Faster-GS](https://github.com/nerficg-project/faster-gaussian-splatting), are provided in separate repositories.
+To add one of them, clone its repository into `src/Methods/<METHOD_NAME>` and install its dependencies, e.g.:
+```shell
+git clone https://github.com/nerficg-project/faster-gaussian-splatting.git src/Methods/FasterGS
+python ./scripts/install.py -m FasterGS
+```
+Please refer to the README of the respective method for further details.
+
+
 ## Creating a Configuration File
 
 To create a configuration file for training, run
@@ -172,11 +183,6 @@ segmentation masks. Their code and pretrained weights are subject to the
  [NVIDIA Source Code License for SegFormer](https://github.com/NVlabs/SegFormer/blob/master/LICENSE) (non-commercial) and
 [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE). Setting `_ALLOW_NVIDIA_LICENSED_CODE = False` /
 `_ALLOW_SAM_LICENSED_CODE = False` removes the dependency, which disables semantic segmentation with the respective method.
-- The `GaussianSplatting` method requires the
-[`diff-gaussian-rasterization`](https://github.com/graphdeco-inria/diff-gaussian-rasterization) module, which is
-licensed under the non-commercial [Gaussian-Splatting License](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/LICENSE.md).
-We recommend the NeRFICG-based [Faster-GS](https://github.com/nerficg-project/faster-gaussian-splatting) implementation
-as a commercially viable alternative.
 
 
 ## Acknowledgments

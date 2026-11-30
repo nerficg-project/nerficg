@@ -54,7 +54,7 @@ src/
   Framework.py        config system, setup, directories, exceptions
   Implementations.py  filesystem-based discovery of methods and datasets
   Logging.py          Logger
-  Methods/            one directory per method (+ Base/); built-in: GaussianSplatting, InstantNGP, NeRF;
+  Methods/            one directory per method (+ Base/); built-in: InstantNGP, NeRF;
                       others (e.g. Faster-GS) are separate repositories cloned into src/Methods/
   Datasets/           one file per dataset type (CustomDataset)
   Cameras/            camera models (Perspective, Equirectangular)
@@ -107,8 +107,8 @@ Clone with `--recursive`.
 - **Runs should by default follow the configs shipped with the method** (`configs/*.yaml` for the
   built-in methods, `src/Methods/<M>/*.yaml` in method repositories),
   not freshly generated `create_config.py` defaults. This matters most for the dataset flags: the class
-  defaults differ from the method configs (e.g. MipNeRF360 class default `APPLY_PCA_RESCALE: true` vs.
-  `APPLY_PCA_RESCALE: false` in `configs/gs_garden.yaml`), and
+  defaults differ from the method configs (e.g. MipNeRF360 class defaults `APPLY_PCA_RESCALE: true`,
+  near/far 0.01/100 vs. `APPLY_PCA_RESCALE: false`, near/far 0.2/10000 in `src/Methods/FasterGS/fastergs_garden.yaml`), and
   PCA rescaling and the near/far planes change scene scale, culling and scale-dependent
   hyperparameters. Copy a method config and only change what the task requires.
 - Exceptions: `FrameworkError` -> `MethodError`, `ModelError`, `TrainingError`, `DatasetError`,
@@ -209,7 +209,7 @@ Each `src/Thirdparty/*.py` declares `__extension_name__` and `__install_command_
 | `colmap.py`, `monocular_depth.py`, `raft.py`, `cutie.py` | data preprocessing |
 
 All scripts import `src` through `utils.DiscoverSourcePath()`; imports are rooted at `src`
-(`from Methods.GaussianSplatting.Model import ...`).
+(`from Methods.FasterGS.Model import ...`).
 
 Run directory layout:
 ```
@@ -264,7 +264,7 @@ assuming a method exists** - and expect per-method naming, structure, and featur
 **Minimal new method:** `src/Methods/<Name>/{__init__.py, Model.py, Renderer.py, Trainer.py}` (+
 `Loss.py`, `utils.py`, `<Name>CudaBackend/`). New methods are usually created by copying an existing
 one. **If the prompt does not say which method to base a new method on, ask before starting.**
-Example: `GaussianSplatting`, where `render_image` dispatches to the benchmark/inference paths and the trainer
+Example: `FasterGS`, where `render_image` dispatches to the benchmark/inference paths and the trainer
 calls `render_image_training(...)` directly.
 
 ---
@@ -274,8 +274,8 @@ calls `render_image_training(...)` directly.
 Each method that needs custom CUDA ships its own pip-installable backend package
 (`src/Methods/<M>/<M>CudaBackend/`). The two subsections below describe example structures; other
 backends (especially the newer ones) follow one of these two patterns with method-specific modules.
-The built-in methods use third-party extensions (`src/Thirdparty/`) instead; the structures below
-apply to method repositories such as Faster-GS (`main` and `FasterGSVDA` branches).
+The built-in InstantNGP and NeRF use third-party extensions (`src/Thirdparty/`) instead; the structures
+below apply to method repositories such as Faster-GS (`main` and `FasterGSVDA` branches).
 
 ### 5.1 Example: ahead-of-time compiled backend (`FasterGS`)
 ```
