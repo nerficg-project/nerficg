@@ -34,5 +34,5 @@ dependencies:
     - PySDL3
     - numpy-quaternion
     - platformdirs
-    - imgui-bundle
+    - imgui-bundle==1.93.*
     - pyopengl
