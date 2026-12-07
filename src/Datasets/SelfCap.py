@@ -45,6 +45,7 @@ def read_opencv_yaml(path: Path) -> dict[str, Any]:
     FRAME_INDEX=None,  # if set, loads only this frame of the window as a static scene
     TEST_CAMERA=None,  # None = test camera from the metadata
     POINTCLOUD_STEP=1,  # point cloud of every N-th frame as keyframe, 0 = static points only
+    FRAME_RATE_FROM_SYNC_OFFSETS=True,  # combined frame rate of the training cameras, whose sync offsets interleave their frames
     EVAL_MODE=True,
 )
 class CustomDataset(BaseDataset):
@@ -115,6 +116,9 @@ class CustomDataset(BaseDataset):
         min_timestamp = min(view.timestamp for view in views)
         max_timestamp = max(view.timestamp for view in views)
         self.frames_per_second = fps
+        if self.FRAME_RATE_FROM_SYNC_OFFSETS:
+            phases = np.sort([-sync_offsets[name] * fps % 1.0 for name in camera_names if name != test_camera or not self.EVAL_MODE])
+            self.frames_per_second /= np.diff(phases, append=phases[0] + 1.0).max()
         self.time_range_in_seconds = (0.0, max_timestamp - min_timestamp)
         duration = max_timestamp - min_timestamp
         for view in views:
