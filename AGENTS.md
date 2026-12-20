@@ -275,7 +275,7 @@ Each method that needs custom CUDA ships its own pip-installable backend package
 (`src/Methods/<M>/<M>CudaBackend/`). The two subsections below describe example structures; other
 backends (especially the newer ones) follow one of these two patterns with method-specific modules.
 The built-in InstantNGP and NeRF use third-party extensions (`src/Thirdparty/`) instead; the structures
-below apply to method repositories such as Faster-GS (`main` and `FasterGSVDA` branches).
+below apply to method repositories such as Faster-GS and its appearance framework FasterGSVDA.
 
 ### 5.1 Example: ahead-of-time compiled backend (`FasterGS`)
 ```
@@ -333,9 +333,9 @@ nvcc-compiled. This lets one build serve every appearance model and activation c
   invalidates correctly). Kernels compile lazily and are cached per appearance configuration;
   appearance changes invalidate them.
 - Python side: a module-level singleton `_rasterizer = _C.Rasterizer()` (one appearance configuration
-  per process). Appearance strategy classes in `FasterGSVDA/Appearance/{Base,SH,SV,NASG,NASGabor,Neural}.py`,
+  per process). Appearance strategy classes in `FasterGSVDA/Appearance/{Base,SH,SV,NASG,NASGabor,Neural,SB}.py`,
   selected by `MODEL.APPEARANCE.TYPE`. Backend enum: Precomputed=0, SH=1, SV=2, NASG=3, NASGabor=4,
-  Neural=5. `RENDERER.USE_FUSED_APPEARANCE: false` computes colors in torch and uses the precomputed
+  Neural=5, SB=6. `RENDERER.USE_FUSED_APPEARANCE: false` computes colors in torch and uses the precomputed
   kernel - the parity reference for the fused path.
 
 ### 5.3 Building and installing
