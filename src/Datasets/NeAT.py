@@ -35,7 +35,7 @@ def resize_ct_data(optical_depth: torch.Tensor, scale_factor: float) -> torch.Te
 
 
 @Framework.Configurable.configure(
-    PATH='dataset/ct/pepper',
+    PATH='dataset/ct/neat/pepper',
     BOUNDS=1.0,  # NeAT reconstructs the volume in [-1, 1]^3
     SPLIT='uniform_25',  # uniform_<n_train> or limited_<degrees>, the sparse-view and limited-angle splits of NeAT
     NEAR_PLANE=0.01,

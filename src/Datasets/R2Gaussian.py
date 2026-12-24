@@ -14,7 +14,7 @@ from Datasets.Base import BaseDataset
 from Datasets.utils import BasicPointCloud, View, ImageData
 
 
-def angle2pose(detector_source_offset: float, angle: float) -> np.ndarray:
+def angle2pose(source_origin_distance: float, angle: float) -> np.ndarray:
     """
     Transfer angle to pose (c2w) based on scanner geometry.
     1. rotate -90 degree around x-axis (fixed axis),
@@ -40,7 +40,7 @@ def angle2pose(detector_source_offset: float, angle: float) -> np.ndarray:
         [0.0, 0.0, 1.0],
     ])
     rot = np.dot(np.dot(R3, R2), R1)
-    trans = np.array([detector_source_offset * np.cos(angle), detector_source_offset * np.sin(angle), 0])
+    trans = np.array([source_origin_distance * np.cos(angle), source_origin_distance * np.sin(angle), 0])
     transform = np.eye(4)
     transform[:3, :3] = rot
     transform[:3, 3] = trans
@@ -49,7 +49,7 @@ def angle2pose(detector_source_offset: float, angle: float) -> np.ndarray:
 
 
 def load_optical_depth(path: Path) -> torch.Tensor:
-    """Loads optical depth from an image file optical depth image from the R2Gaussian dataset."""
+    """Loads an optical depth image of the R2-Gaussian dataset from a .npy file."""
     try:
         optical_depth = torch.as_tensor(np.load(path), dtype=torch.float32, device='cpu')[None]
     except Exception:
@@ -75,21 +75,12 @@ class CustomDataset(BaseDataset):
         meta_data_path = self.dataset_path / 'meta_data.json'
         with open(meta_data_path, "r") as handle:
             meta_data = json.load(handle)
-        meta_data["vol"] = self.dataset_path / meta_data["vol"]
 
-        if not "dVoxel" in meta_data["scanner"]:
-            meta_data["scanner"]["dVoxel"] = list(np.array(meta_data["scanner"]["sVoxel"]) / np.array(meta_data["scanner"]["nVoxel"]))
-        if not "dDetector" in meta_data["scanner"]:
-            meta_data["scanner"]["dDetector"] = list(np.array(meta_data["scanner"]["sDetector"]) / np.array(meta_data["scanner"]["nDetector"]))
-
-        # FIXME: from original paper, should be opt-outable
-        # ! We will scale the scene so that the volume of interest is in [-1, 1]^3 cube.
+        # scale the scene so that the volume of interest fits into [-1, 1]^3 (as in R2-Gaussian)
         scene_scale = 2 / max(meta_data["scanner"]["sVoxel"])
         for key_to_scale in [
-            "dVoxel",
             "sVoxel",
             "sDetector",
-            "dDetector",
             "offOrigin",
             "offDetector",
             "DSD",
@@ -144,8 +135,6 @@ class CustomDataset(BaseDataset):
                     alpha=ImageData(self.dataset_path / frame_info["file_path"], n_channels=1, data_scale=scene_scale, load_fn=load_optical_depth),
                 ))
                 global_frame_idx += 1
-
-        # vol_gt = torch.from_numpy(np.load(meta_data["vol"])).float().cuda()
 
         if self.LOAD_POINT_CLOUD:
             init_path = self.dataset_path / f'init_{self.dataset_path.name}.npy'
