@@ -11,7 +11,7 @@ from Logging import Logger
 from Cameras.Perspective import PerspectiveCamera
 from Cameras.utils import RadialTangentialDistortion
 from Datasets.Base import BaseDataset
-from Datasets.utils import read_image_size, compute_scaled_image_size, View, ImageData, transform_poses_pca, BasicPointCloud
+from Datasets.utils import read_image_size, compute_scaled_image_size, get_image_directory_name, View, ImageData, transform_poses_pca, BasicPointCloud
 
 @Framework.Configurable.configure(
     PATH='dataset/tanks_and_temples/training_data/truck',
@@ -64,15 +64,8 @@ class CustomDataset(BaseDataset):
         # load image file names
         images = [image for image in reconstruction.images.values() if image.camera.camera_id == colmap_camera.camera_id]
         images = sorted(images, key=lambda image: image.name)
-        image_directory_name = 'images' + directory_suffix
-        image_scale_factor = self.IMAGE_SCALE_FACTOR
         # use pre-downscaled images if possible
-        match self.IMAGE_SCALE_FACTOR:
-            case 0.5:
-                image_directory_name += '_2'
-                image_scale_factor = None
-            case _:
-                pass
+        image_directory_name, image_scale_factor = get_image_directory_name(self.dataset_path, 'images' + directory_suffix, self.IMAGE_SCALE_FACTOR)
 
         # set up intrinsics
         width, height = colmap_camera.width, colmap_camera.height

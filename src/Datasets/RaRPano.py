@@ -12,7 +12,7 @@ import Framework
 from Cameras.Equirectangular import EquirectangularCamera
 from Cameras.utils import invert_3d_affine, quaternion_to_rotation_matrix
 from Datasets.Base import BaseDataset
-from Datasets.utils import View, ImageData, read_image_size, compute_scaled_image_size, BasicPointCloud
+from Datasets.utils import View, ImageData, read_image_size, compute_scaled_image_size, get_image_directory_name, BasicPointCloud
 
 
 def axis_angle_to_quaternion(axis_angle: np.ndarray) -> np.ndarray:
@@ -71,14 +71,7 @@ class CustomDataset(BaseDataset):
             camera_helpers[cam_name] = {'camera_idx': cam_idx, 'resized': False, 'n_views': 0}
 
         # use pre-downscaled images if possible
-        image_directory_name = 'images'
-        image_scale_factor = self.IMAGE_SCALE_FACTOR
-        match self.IMAGE_SCALE_FACTOR:
-            case 0.5:
-                image_directory_name += '_2'
-                image_scale_factor = None
-            case _:
-                pass
+        image_directory_name, image_scale_factor = get_image_directory_name(self.dataset_path, 'images', self.IMAGE_SCALE_FACTOR)
 
         # load views
         data: list[View] = []
@@ -92,7 +85,7 @@ class CustomDataset(BaseDataset):
             camera = cameras[camera_idx]
 
             # determine and update/validate camera intrinsics
-            width, height = read_image_size(self.dataset_path / image_directory_name / rgb_path)
+            width, height = read_image_size(rgb_path)
             if image_scale_factor is not None:  # determine resolution after manual downscaling
                 width, height = compute_scaled_image_size((width, height), image_scale_factor)
             invalid_intrinsics = camera.width != width or camera.height != height

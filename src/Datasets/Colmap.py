@@ -12,7 +12,7 @@ from Cameras.utils import RadialTangentialDistortion
 from Datasets.Base import BaseDataset
 from Datasets.utils import compute_scaled_image_size, View, ImageData, transform_poses_pca, BasicPointCloud, \
     load_inverted_segmentation_mask, load_disparity, apply_image_scale_factor, load_optical_flow, \
-    apply_image_scale_factor_optical_flow, estimate_near_far
+    apply_image_scale_factor_optical_flow, estimate_near_far, read_image_size, get_image_directory_name
 from Logging import Logger
 
 
@@ -39,6 +39,14 @@ class CustomDataset(BaseDataset):
         has_segmentation = Path(self.dataset_path / 'sfm_masks').exists()
         has_flow = Path(self.dataset_path / 'flow').exists()
         has_disp = Path(self.dataset_path / 'monoc_depth').exists()
+
+        # use pre-downscaled images if possible
+        image_directory_name, image_scale_factor = get_image_directory_name(self.dataset_path, 'images', self.IMAGE_SCALE_FACTOR)
+
+        def image_path(name: str) -> Path:
+            # pre-downscaled images may be stored as png
+            path = self.dataset_path / image_directory_name / name
+            return path if path.exists() else path.with_suffix('.png')
 
         # load cameras and views
         cameras: list[PerspectiveCamera] = []
@@ -82,8 +90,14 @@ class CustomDataset(BaseDataset):
                     )
                 case _:
                     raise Framework.DatasetError(f'Camera model {colmap_camera.model} from COLMAP is not yet supported.')
+            # sort images belonging to this camera
+            images = [image for image in reconstruction.images.values() if image.camera.camera_id == colmap_camera.camera_id]
+            images = sorted(images, key=lambda image: image.name)
             # rescale intrinsics
-            width, height = compute_scaled_image_size((colmap_camera.width, colmap_camera.height), self.IMAGE_SCALE_FACTOR)
+            if image_scale_factor is None:
+                width, height = read_image_size(image_path(images[0].name))
+            else:
+                width, height = compute_scaled_image_size((colmap_camera.width, colmap_camera.height), image_scale_factor)
             scale_factor_intrinsics_x = width / colmap_camera.width
             scale_factor_intrinsics_y = height / colmap_camera.height
             focal_x *= scale_factor_intrinsics_x
@@ -96,9 +110,6 @@ class CustomDataset(BaseDataset):
                 distortion=distortion,
             )
             cameras.append(camera)
-            # sort images belonging to this camera
-            images = [image for image in reconstruction.images.values() if image.camera.camera_id == colmap_camera.camera_id]
-            images = sorted(images, key=lambda image: image.name)
             # create View instances
             n_views = len(images)
             last_view_idx = n_views - 1
@@ -112,8 +123,8 @@ class CustomDataset(BaseDataset):
                     c2w=image.cam_from_world().inverse().matrix(),
                     timestamp=frame_idx * idx2timestamp,  # significant assumption about how images were taken
                     rgb=ImageData(
-                        self.dataset_path / 'images' / image.name,
-                        n_channels=3, scale_factor=self.IMAGE_SCALE_FACTOR
+                        image_path(image.name),
+                        n_channels=3, scale_factor=image_scale_factor
                     ),
                     segmentation=ImageData(
                         self.dataset_path / 'sfm_masks' / f'{image.name}.png',

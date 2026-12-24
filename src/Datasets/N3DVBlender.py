@@ -12,7 +12,7 @@ import numpy as np
 import Framework
 from Cameras.Perspective import PerspectiveCamera
 from Datasets.Base import BaseDataset
-from Datasets.utils import ImageData, View, compute_scaled_image_size, read_image_size, BasicPointCloud
+from Datasets.utils import ImageData, View, compute_scaled_image_size, read_image_size, get_image_directory_name, BasicPointCloud
 
 
 @Framework.Configurable.configure(
@@ -38,18 +38,8 @@ class CustomDataset(BaseDataset):
             [0.0, 0.0, 0.0, 1.0],
         ])  # Blender to Colmap
         data: dict[str, list[View]] = {subset: [] for subset in self.subsets}
-        image_directory_name = 'images'
-        image_scale_factor = self.IMAGE_SCALE_FACTOR
         # use pre-downscaled images if possible
-        match self.IMAGE_SCALE_FACTOR:
-            case 0.5:
-                if (self.dataset_path / 'images_2').exists():
-                    image_directory_name += '_2'
-                    image_scale_factor = None
-                else:
-                    Framework.Logger.log_warning(f'no "images_2" directory in {self.dataset_path} with pre-downscaled images available')
-            case _:
-                pass
+        image_directory_name, image_scale_factor = get_image_directory_name(self.dataset_path, 'images', self.IMAGE_SCALE_FACTOR)
         global_frame_idx = 0
         for subset in ['train', 'test']:
             metadata_filepath: Path = self.dataset_path / f'transforms_{subset}.json'

@@ -165,6 +165,14 @@ def compute_scaled_image_size(size: tuple[int, int], scale_factor: float | None)
     return round(size[0] * scale_factor), round(size[1] * scale_factor)
 
 
+def get_image_directory_name(dataset_path: Path, directory_name: str, scale_factor: float | None) -> tuple[str, float | None]:
+    """Returns the name of the pre-downscaled image directory if available and the scale factor still to apply when loading."""
+    suffix = {0.5: '_2', 0.25: '_4', 0.125: '_8'}.get(scale_factor)
+    if suffix is not None and (dataset_path / f'{directory_name}{suffix}').exists():
+        return f'{directory_name}{suffix}', None
+    return directory_name, scale_factor
+
+
 def apply_image_scale_factor(image: torch.Tensor | None, scale_factor: float, mode: str = 'area') -> torch.Tensor:
     """Scales the image by the specified factor."""
     return torch.nn.functional.interpolate(
