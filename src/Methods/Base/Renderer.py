@@ -261,11 +261,11 @@ class BaseRenderer(Framework.Configurable, ABC):
                         save_image(output_directory / f'{index:05d}.{image_extension}', outputs[key])
 
             # calculate quality metrics (PSNR, SSIM, LPIPS), reload saved 8bit images for comparability
-            if calculate_metrics:
+            if calculate_metrics and 'rgb_gt' in output_directories:
                 self.compute_image_metrics(output_directories['rgb'], output_directories['rgb_gt'], output_directory_main, image_extension)
 
             # visualize differences between result and reference images
-            if visualize_errors:
+            if visualize_errors and 'rgb_gt' in output_directories:
                 self.visualize_error(output_directories['rgb'], output_directories['rgb_gt'], output_directory_main, image_extension)
 
         Logger.set_mode(Framework.config.GLOBAL.LOG_LEVEL)
